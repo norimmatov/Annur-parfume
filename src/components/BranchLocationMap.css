@@ -1,0 +1,47 @@
+/* Leaflet xaritasi uchun uslublar (Google xaritasi ko'rinishiga yaqin) */
+
+.annur-leaflet.leaflet-container {
+  background: #e5e3df;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  outline: none;
+}
+
+/* Pin: Leaflet'ning standart oq kvadrat foni kerak emas */
+.annur-pin {
+  background: transparent;
+  border: 0;
+}
+
+/* Filial ma'lumot oynasi (Google InfoWindow'ga o'xshash) */
+.annur-info-window .leaflet-popup-content-wrapper {
+  padding: 0;
+  border-radius: 8px;
+  color: #0b0a08;
+  box-shadow: 0 2px 7px 1px rgba(0, 0, 0, 0.3);
+}
+
+.annur-info-window .leaflet-popup-content {
+  margin: 10px 28px 10px 12px;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.annur-info-window .leaflet-popup-tip {
+  box-shadow: 0 2px 7px 1px rgba(0, 0, 0, 0.3);
+}
+
+.annur-info-window a.leaflet-popup-close-button {
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 20px;
+  color: #5d5344;
+}
+
+.annur-info-window a.leaflet-popup-close-button:hover {
+  color: #0b0a08;
+}

@@ -1,0 +1,7 @@
+{
+  "name": "perfume-bot",
+  "version": "3.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Telegram perfume shop ordering bot (annur-parfume serveri ichida ishlaydi)"
+}
