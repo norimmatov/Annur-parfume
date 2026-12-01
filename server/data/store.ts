@@ -178,7 +178,7 @@ function buildInitialSeed(): StoreData {
       top: "Qizil daraxt, Kardamon, Qalampir",
       heart: "Ud daraxti, Sandal, Vetiver",
       base: "Tonka loviyasi, Vanil, Ambra",
-      description: "Nodir ud va issiq sandal uyg'unligidagi jiddiy sharqona yog'ochli kompozitsiya.",
+      description: "Nodir ud va issiq sandal uyg'unligidagi klassik sharqona yog'ochli kompozitsiya.",
       photo: IMG_ROLLON,
       available: true,
       salesCount: 39,
@@ -685,7 +685,7 @@ function buildInitialSeed(): StoreData {
 }
 
 // =====================================
-// OPTIONAL MONGODB SCHEMAS (512MB OPTIMIZED)
+// MONGODB SCHEMAS (512MB OPTIMIZED)
 // =====================================
 const perfumeMongoSchema = new Schema(
   {
@@ -765,6 +765,7 @@ const metaMongoSchema = new Schema({
   ownerTelegramId: String,
   subAdmins: { type: [Schema.Types.Mixed], default: [] },
   permissionRequests: { type: [Schema.Types.Mixed], default: [] },
+  telegramLogs: { type: [Schema.Types.Mixed], default: [] },
   orderCounter: Number,
 });
 
@@ -783,49 +784,61 @@ class AnnurStore {
     this.data = buildInitialSeed();
   }
 
+  private readLocalFileIfExists(): StoreData | null {
+    try {
+      if (!fs.existsSync(DATA_FILE)) return null;
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as StoreData;
+      if (parsed && Array.isArray(parsed.perfumes)) {
+        const seed = buildInitialSeed();
+        return {
+          ...seed,
+          ...parsed,
+          settings: { ...seed.settings, ...(parsed.settings || {}) },
+          subAdmins: parsed.subAdmins || [],
+          permissionRequests: parsed.permissionRequests || [],
+          telegramLogs: parsed.telegramLogs || [],
+          perfumes: parsed.perfumes.map((p) => ({
+            ...p,
+            occasions: Array.isArray(p.occasions) ? p.occasions : ['sovga_uchun'],
+            salesCount: p.salesCount ?? 15,
+          })),
+        };
+      }
+    } catch (err) {
+      console.warn('[Store] Lokal JSON o‘qishda xatolik:', (err as Error).message);
+    }
+    return null;
+  }
+
   async init() {
     if (this.initialized) return;
     const mongoUri = process.env.MONGO_URI?.trim();
-    if (mongoUri) {
+
+    if (!mongoUri) {
+      console.warn('⚠️ [Store] MONGO_URI topilmadi! Lokal JSON fayldan foydalanilmoqda.');
+    } else {
       try {
+        console.log('⏳ [Store] MongoDB Atlas ga ulanilmoqda...');
         await mongoose.connect(mongoUri, {
           maxPoolSize: 8,
-          serverSelectionTimeoutMS: 8000,
+          serverSelectionTimeoutMS: 10000,
         });
         this.useMongo = true;
         await this.syncFromMongoOrSeed();
         this.initialized = true;
+        console.log('✅ [Store] MongoDB Atlas muvaffaqiyatli ulandi!');
         return;
       } catch (err) {
-        console.warn('MongoDB ulanmadi, lokal ixcham bazaga o‘tilmoqda:', (err as Error).message);
+        console.error('❌ [Store] MongoDB ulanmadi! Sababi:', (err as Error).message);
+        console.error('👉 Tekshiring: 1) Paroldagi @ # : belgilar URL-encode qilinganmi? 2) MongoDB Network Access da 0.0.0.0/0 ochiqmi?');
       }
     }
 
-    try {
-      if (fs.existsSync(DATA_FILE)) {
-        const raw = fs.readFileSync(DATA_FILE, 'utf8');
-        const parsed = JSON.parse(raw) as StoreData;
-        if (parsed && Array.isArray(parsed.perfumes)) {
-          // Migrate older local file shapes seamlessly
-          const seed = buildInitialSeed();
-          this.data = {
-            ...seed,
-            ...parsed,
-            settings: { ...seed.settings, ...(parsed.settings || {}) },
-            subAdmins: parsed.subAdmins || [],
-            permissionRequests: parsed.permissionRequests || [],
-            telegramLogs: parsed.telegramLogs || [],
-            perfumes: parsed.perfumes.map((p) => ({
-              ...p,
-              occasions: Array.isArray(p.occasions) ? p.occasions : ['sovga_uchun'],
-              salesCount: p.salesCount ?? 15,
-            })),
-          };
-        }
-      } else {
-        this.persistLocal();
-      }
-    } catch {
+    const localData = this.readLocalFileIfExists();
+    if (localData) {
+      this.data = localData;
+    } else {
       this.persistLocal();
     }
     this.initialized = true;
@@ -834,21 +847,24 @@ class AnnurStore {
   private async syncFromMongoOrSeed() {
     const meta = await MetaModel.findById('store_meta').lean();
     if (!meta) {
-      const seed = buildInitialSeed();
+      // Agar lokal JSON fayl bor bo'lsa, o'shani bazaga ko'chiramiz, aks holda boshlang'ich seed
+      const initial = this.readLocalFileIfExists() || buildInitialSeed();
       await MetaModel.create({
         _id: 'store_meta',
-        settings: seed.settings,
-        adminPasscodeHash: '',
-        ownerTelegramId: '',
-        subAdmins: [],
-        permissionRequests: [],
-        orderCounter: seed.orderCounter,
+        settings: initial.settings,
+        adminPasscodeHash: initial.adminPasscodeHash || '',
+        ownerTelegramId: initial.ownerTelegramId || '',
+        subAdmins: initial.subAdmins || [],
+        permissionRequests: initial.permissionRequests || [],
+        telegramLogs: (initial.telegramLogs || []).slice(0, 30),
+        orderCounter: initial.orderCounter,
       });
-      await CategoryModel.insertMany(seed.categories);
-      await PerfumeModel.insertMany(seed.perfumes);
-      await CustomerModel.insertMany(seed.customers);
-      await OrderModel.insertMany(seed.orders);
-      this.data = seed;
+      if (initial.categories.length) await CategoryModel.insertMany(initial.categories);
+      if (initial.perfumes.length) await PerfumeModel.insertMany(initial.perfumes);
+      if (initial.customers.length) await CustomerModel.insertMany(initial.customers);
+      if (initial.orders.length) await OrderModel.insertMany(initial.orders);
+      this.data = initial;
+      console.log('📦 [Store] Boshlang‘ich ma’lumotlar MongoDB ga yuklandi.');
       return;
     }
 
@@ -865,6 +881,7 @@ class AnnurStore {
       ownerTelegramId?: string;
       subAdmins?: SubAdminRecord[];
       permissionRequests?: PermissionRequestRecord[];
+      telegramLogs?: TelegramLogEntry[];
       orderCounter?: number;
     };
 
@@ -874,7 +891,7 @@ class AnnurStore {
       ownerTelegramId: m.ownerTelegramId || '',
       subAdmins: m.subAdmins || [],
       permissionRequests: m.permissionRequests || [],
-      telegramLogs: [],
+      telegramLogs: m.telegramLogs || [],
       orderCounter: m.orderCounter || 1008,
       categories: categories as unknown as CategoryItem[],
       perfumes: perfumes as unknown as PerfumeItem[],
@@ -905,6 +922,7 @@ class AnnurStore {
             ownerTelegramId: this.data.ownerTelegramId,
             subAdmins: this.data.subAdmins,
             permissionRequests: this.data.permissionRequests,
+            telegramLogs: this.data.telegramLogs,
             orderCounter: this.data.orderCounter,
           },
         }
@@ -1006,13 +1024,19 @@ class AnnurStore {
     return req;
   }
 
-  addTelegramLog(entry: Omit<TelegramLogEntry, 'id' | 'createdAt'>) {
+  async addTelegramLog(entry: Omit<TelegramLogEntry, 'id' | 'createdAt'>) {
     this.data.telegramLogs.unshift({
       ...entry,
       id: `tg_${Date.now().toString(36)}`,
       createdAt: new Date().toISOString(),
     });
     this.data.telegramLogs = this.data.telegramLogs.slice(0, 30);
+    if (this.useMongo) {
+      await MetaModel.updateOne(
+        { _id: 'store_meta' },
+        { $set: { telegramLogs: this.data.telegramLogs } }
+      ).catch(() => {});
+    }
     this.persistLocal();
   }
 
@@ -1350,9 +1374,16 @@ class AnnurStore {
     }
 
     if (this.useMongo) {
+      const bulkPerfumes = verifiedItems.map((item) => ({
+        updateOne: {
+          filter: { id: item.perfumeId },
+          update: { $inc: { salesCount: item.qty } },
+        },
+      }));
       await Promise.all([
         OrderModel.create(order),
         MetaModel.updateOne({ _id: 'store_meta' }, { $set: { orderCounter: this.data.orderCounter } }),
+        bulkPerfumes.length ? PerfumeModel.bulkWrite(bulkPerfumes) : Promise.resolve(),
       ]);
     }
     this.persistLocal();
@@ -1521,13 +1552,23 @@ class AnnurStore {
   async compactDatabase() {
     let trimmedDescriptions = 0;
     for (const p of this.data.perfumes) {
+      let changed = false;
       if (p.description && p.description.length > 300) {
         p.description = p.description.slice(0, 300);
-        trimmedDescriptions++;
+        changed = true;
       }
       if (p.photo && p.photo.startsWith('data:')) {
         p.photo = IMG_OUD;
+        changed = true;
+      }
+      if (changed) {
         trimmedDescriptions++;
+        if (this.useMongo) {
+          await PerfumeModel.updateOne(
+            { id: p.id },
+            { $set: { description: p.description, photo: p.photo } }
+          );
+        }
       }
     }
     let prunedTimelines = 0;
@@ -1535,6 +1576,9 @@ class AnnurStore {
       if (o.status === 'delivered' && o.timeline.length > 4) {
         o.timeline = [o.timeline[0], o.timeline[o.timeline.length - 1]];
         prunedTimelines++;
+        if (this.useMongo) {
+          await OrderModel.updateOne({ orderId: o.orderId }, { $set: { timeline: o.timeline } });
+        }
       }
     }
     this.persistLocal();
