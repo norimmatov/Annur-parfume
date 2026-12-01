@@ -1406,74 +1406,7 @@ class AnnurStore {
       cancelled: 'Buyurtma bekor qilindi',
     };
 
-    const now = new Date().toISOString();
-    order.status = status;
-    order.updatedAt = now;
-    if (patch?.courierName !== undefined) order.courierName = patch.courierName;
-    if (patch?.courierPhone !== undefined) order.courierPhone = patch.courierPhone;
-    if (patch?.etaMinutes !== undefined) order.etaMinutes = patch.etaMinutes;
-    else if (status === 'delivered' || status === 'cancelled') order.etaMinutes = 0;
-    else if (status === 'on_the_way' && !order.etaMinutes) order.etaMinutes = 25;
-
-    order.timeline.push({
-      status,
-      label: labelMap[status],
-      timestamp: now,
-      note: patch?.note,
-    });
-
-    if (this.useMongo) {
-      await OrderModel.updateOne({ orderId }, { $set: order });
-    }
-    this.persistLocal();
-    return order;
-  }
-
-  getCustomers(): CustomerRecord[] {
-    return [...this.data.customers].sort((a, b) => b.totalSpent - a.totalSpent);
-  }
-
-  getAnalytics(): AnalyticsSummary {
-    const validOrders = this.data.orders.filter((o) => o.status !== 'cancelled');
-    const totalRevenue = validOrders.reduce((s, o) => s + o.total, 0);
-    const totalOrders = this.data.orders.length;
-    const activeOrders = this.data.orders.filter((o) =>
-      ['accepted', 'preparing', 'on_the_way'].includes(o.status)
-    ).length;
-    const deliveredOrders = this.data.orders.filter((o) => o.status === 'delivered').length;
-    const cancelledOrders = this.data.orders.filter((o) => o.status === 'cancelled').length;
-    const avgOrderValue = validOrders.length ? totalRevenue / validOrders.length : 0;
-
-    const dayMap = new Map<string, { label: string; revenue: number; orders: number }>();
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('uz-UZ', { day: '2-digit', month: 'short' });
-      dayMap.set(key, { label, revenue: 0, orders: 0 });
-    }
-    for (const o of validOrders) {
-      const key = o.createdAt.slice(0, 10);
-      const bucket = dayMap.get(key);
-      if (bucket) {
-        bucket.revenue += o.total;
-        bucket.orders += 1;
-      }
-    }
-
-    const catMap = new Map<string, { revenue: number; count: number }>();
-    const varMap = new Map<string, { count: number; revenue: number }>();
-    const prodMap = new Map<string, { name: string; code: string; units: number; revenue: number }>();
-
-    for (const o of validOrders) {
-      for (const line of o.items) {
-        const p = this.getPerfume(line.perfumeId);
-        const cat = p?.category || 'Boshqa';
-        const cEntry = catMap.get(cat) || { revenue: 0, count: 0 };
-        cEntry.revenue += line.price * line.qty;
-        cEntry.count += line.qty;
-        catMap.set(cat, cEntry);
-
+    
         const groupLabel =
           line.group === 'surtiladigan'
             ? "Surtiladigan (Yog'li)"
