@@ -9,6 +9,8 @@ import {
   Edit3,
   FileSpreadsheet,
   HardDrive,
+  ImagePlus,
+  Loader2,
   Lock,
   LogOut,
   Megaphone,
@@ -109,6 +111,43 @@ const EMPTY_FORM = {
   available: true,
 };
 
+// AI rasmlarni yuklashdan oldin yengil va tez yuklanadigan hajmga keltirish
+async function compressImageToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Rasm faylini o'qib bo'lmadi."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Noto'g'ri rasm formati."));
+      img.onload = () => {
+        const maxSide = 900;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width > height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function AdminDashboard({
   initialSession,
   telegramAutoId,
@@ -141,6 +180,8 @@ export function AdminDashboard({
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [productForm, setProductForm] = useState(EMPTY_FORM);
   const [productSearch, setProductSearch] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUploadError, setPhotoUploadError] = useState('');
 
   // Excel import state
   const [importCat, setImportCat] = useState('Unisex atirlar');
@@ -386,6 +427,32 @@ export function AdminDashboard({
       setActionBanner((err as Error).message);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleImageFileSelect = async (file: File) => {
+    if (!session) return;
+    setUploadingPhoto(true);
+    setPhotoUploadError('');
+    try {
+      const compressedBase64 = await compressImageToBase64(file);
+      const res = await fetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ image: compressedBase64 }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Rasmni yuklab bo‘lmadi.');
+      }
+      setProductForm((prev) => ({ ...prev, photo: json.url }));
+    } catch (err) {
+      setPhotoUploadError((err as Error).message);
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -1105,7 +1172,7 @@ export function AdminDashboard({
                   </span>
                   <input
                     type="file"
-                    accept=".xlsx,.xls"
+                    accept=".xlsx,.xls,.csv"
                     disabled={importing}
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -1142,6 +1209,7 @@ export function AdminDashboard({
                     });
                     return;
                   }
+                  setPhotoUploadError('');
                   setProductForm(EMPTY_FORM);
                   setProductModalOpen(true);
                 }}
@@ -1171,10 +1239,19 @@ export function AdminDashboard({
                     <tr key={p.id} className="hover:bg-[#191611]">
                       <td className="py-3 pr-3 font-mono text-[#D4AF37]">{p.code || '—'}</td>
                       <td className="py-3 pr-3">
-                        <div className="font-medium text-[#FAF6EE]">
-                          {p.brand} {p.name}
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={p.photo || '/src/assets/images/perfume_oud_noir_1795892407775.jpg'}
+                            alt={p.name}
+                            className="w-8 h-8 rounded-lg object-cover border border-[#2B241B] bg-[#1B1712] shrink-0"
+                          />
+                          <div>
+                            <div className="font-medium text-[#FAF6EE]">
+                              {p.brand} {p.name}
+                            </div>
+                            <div className="text-[11px] text-[#9E9382]">{p.country}</div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#9E9382]">{p.country}</div>
                       </td>
                       <td className="py-3 pr-3 text-[#BFB5A4]">{p.category}</td>
                       <td className="py-3 pr-3 text-right font-mono text-[#E8C96B] tabular-nums">
@@ -1191,6 +1268,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => {
+                              setPhotoUploadError('');
                               setProductForm({
                                 id: p.id,
                                 code: p.code,
@@ -1828,15 +1906,58 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[#9E9382] mb-1">Rasm havolasi (Link URL)</label>
-                <input
-                  type="text"
-                  value={productForm.photo}
-                  onChange={(e) => setProductForm({ ...productForm, photo: e.target.value })}
-                  placeholder="https://... yoki /src/assets/images/..."
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#1B1712] border border-[#2E271E] font-mono text-[#FAF6EE]"
-                />
+              {/* Photo Upload from Gallery + Live Preview */}
+              <div className="p-3.5 rounded-xl bg-[#181511] border border-[#2A231A] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[#D4AF37] font-medium">Atir rasmi (Galereyadan yoki Link)</label>
+                  <label
+                    className={`min-h-[34px] px-3 rounded-lg bg-[#D4AF37] hover:bg-[#E5C158] text-[#0B0A08] font-semibold flex items-center gap-1.5 cursor-pointer transition-opacity ${
+                      uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    {uploadingPhoto ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Yuklanmoqda...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>Galereyadan rasm tanlash</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingPhoto}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleImageFileSelect(file);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <img
+                    src={productForm.photo || '/src/assets/images/perfume_oud_noir_1795892407775.jpg'}
+                    alt="Oldindan ko'rish"
+                    className="w-14 h-14 rounded-xl object-cover border border-[#2E271E] bg-[#13100D] shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={productForm.photo}
+                    onChange={(e) => setProductForm({ ...productForm, photo: e.target.value })}
+                    placeholder="https://i.ibb.co/... yoki galereyadan tanlang"
+                    className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#1B1712] border border-[#2E271E] font-mono text-[11px] text-[#FAF6EE]"
+                  />
+                </div>
+
+                {photoUploadError && (
+                  <p className="text-[11px] text-[#F87171]">{photoUploadError}</p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-[#231E16]">
@@ -1972,7 +2093,8 @@ export function AdminDashboard({
 
                 <button
                   type="submit"
-                  className="min-h-[42px] px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-[#0B0A08] font-semibold"
+                  disabled={uploadingPhoto}
+                  className="min-h-[42px] px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] disabled:opacity-50 text-[#0B0A08] font-semibold"
                 >
                   Saqlash
                 </button>
