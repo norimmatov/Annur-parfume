@@ -77,7 +77,7 @@ async function startServer() {
   await store.init();
 
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   // Yengil tekshiruv manzili (Render health check va UptimeRobot uchun)
   app.get('/healthz', (_req, res) => {
@@ -351,6 +351,53 @@ async function startServer() {
       telegramLogs: store.getTelegramLogs(),
     });
   });
+
+  // =====================================
+  // IMAGE UPLOAD TO IMGBB (ADMIN)
+  // =====================================
+  app.post(
+    '/api/admin/upload-image',
+    requireAdmin,
+    requirePermission('manage_products'),
+    async (req, res) => {
+      try {
+        const apiKey = process.env.IMGBB_API_KEY?.trim();
+        if (!apiKey) {
+          return res.status(500).json({ error: 'Serverda IMGBB_API_KEY sozlanmagan.' });
+        }
+        const rawImage = String(req.body?.image || '').trim();
+        if (!rawImage) {
+          return res.status(400).json({ error: 'Rasm fayli yuborilmadi.' });
+        }
+
+        const base64Data = rawImage.includes(',') ? rawImage.split(',')[1] : rawImage;
+
+        const form = new URLSearchParams();
+        form.append('key', apiKey);
+        form.append('image', base64Data);
+
+        const imgbbRes = await fetch('https://api.imgbb.com/1/upload', {
+          method: 'POST',
+          body: form,
+        });
+        const data = (await imgbbRes.json()) as {
+          success?: boolean;
+          data?: { url?: string; display_url?: string };
+          error?: { message?: string };
+        };
+
+        if (!imgbbRes.ok || !data.success || !data.data?.url) {
+          return res.status(502).json({
+            error: data.error?.message || 'ImgBB serveriga rasm yuklashda xatolik yuz berdi.',
+          });
+        }
+
+        res.json({ url: data.data.display_url || data.data.url });
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
 
   app.post(
     '/api/admin/perfumes',
