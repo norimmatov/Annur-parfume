@@ -2,7 +2,14 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { AdminPermission, AdminRole } from '../src/types/perfume.ts';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+// Doimiy o'zgarmas kalit: SESSION_SECRET -> BOT_TOKEN -> ADMIN_PASSCODE asosida olinadi
+const RAW_SECRET =
+  process.env.SESSION_SECRET ||
+  process.env.BOT_TOKEN ||
+  process.env.ADMIN_PASSCODE ||
+  'annur-parfume-fallback-secret-key-2026';
+
+const SESSION_SECRET = crypto.createHash('sha256').update(RAW_SECRET).digest('hex');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 export interface AdminSessionPayload {
