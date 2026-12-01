@@ -1444,7 +1444,7 @@ class AnnurStore {
         .sort((a, b) => b.revenue - a.revenue)
         .slice(0, 8),
     };
-  }
+  
 
   getStorageStats(): StorageStats {
     const perfBytes = Buffer.byteLength(JSON.stringify(this.data.perfumes), 'utf8');
