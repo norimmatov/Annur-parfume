@@ -111,7 +111,6 @@ const EMPTY_FORM = {
   available: true,
 };
 
-// AI rasmlarni yuklashdan oldin yengil va tez yuklanadigan hajmga keltirish
 async function compressImageToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -253,19 +252,27 @@ export function AdminDashboard({
         const res = await fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${activeToken}` },
         });
-        if (res.status === 401) {
+        if (!res.ok) {
           updateSession(null);
           return;
         }
         const json = (await res.json()) as AdminOverviewData;
+        if (!json || !json.me || !json.analytics) {
+          updateSession(null);
+          return;
+        }
         setData(json);
         setSettingsDraft(json.settings);
         setSession((prev) =>
-          prev ? { ...prev, role: json.me.role, name: json.me.name, permissions: json.me.permissions } : prev
+          prev
+            ? { ...prev, role: json.me.role, name: json.me.name, permissions: json.me.permissions }
+            : prev
         );
-        if (json.categories[0]) {
+        if (json.categories?.[0]) {
           setImportCat((prev) => prev || json.categories[0].name);
         }
+      } catch {
+        updateSession(null);
       } finally {
         setLoading(false);
       }
@@ -763,7 +770,20 @@ export function AdminDashboard({
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="text-sm text-[#9E9382]">Admin sessiyasi yakunlandi yoki ma'lumot topilmadi.</p>
+        <button
+          type="button"
+          onClick={() => updateSession(null)}
+          className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0B0A08] text-xs font-semibold"
+        >
+          Qayta kirish
+        </button>
+      </div>
+    );
+  }
 
   const isSuper = data.me.role === 'super';
   const perms = data.me.permissions;
